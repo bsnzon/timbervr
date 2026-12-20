@@ -1,0 +1,205 @@
+<!doctype html><meta charset="utf-8"><title>Timber Rush VR</title>
+<body style="margin:0;background:#000;color:#fff;font:16px sans-serif">
+<div id="msg" style="position:fixed;top:10px;left:10px;right:10px">Loading…</div>
+<button id="wipe" style="position:fixed;top:60px;left:10px">Reset save</button>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {VRButton} from 'three/addons/webxr/VRButton.js';
+const V=THREE.Vector3,msg=document.getElementById('msg');
+// ---------- save ----------
+const S0={coins:0,wood:0,copper:0,iron:0,gold:0,meat:0,cooked:0,hunger:100,axe:1,pick:1,day:1,clock:20,pieces:[]};
+let G={...S0};try{G={...S0,...JSON.parse(localStorage.getItem('timber')||'{}')};}catch(e){}
+const save=()=>{try{G.pieces=pieces.map(p=>({t:p.t,x:p.x,z:p.z,r:p.r}));localStorage.setItem('timber',JSON.stringify(G));}catch(e){}};
+document.getElementById('wipe').onclick=()=>{try{localStorage.removeItem('timber');}catch(e){}location.reload();};
+// ---------- scene ----------
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;document.body.append(renderer.domElement);
+const scene=new THREE.Scene(),sky=new THREE.Color(),fog=new THREE.Fog(0x87ceeb,25,110);scene.fog=fog;scene.background=sky;
+const hemi=new THREE.HemisphereLight(0xffffff,0x334422,.8),sun=new THREE.DirectionalLight(0xfff0cc,1.2);scene.add(hemi,sun);
+const rig=new THREE.Group(),cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,200);rig.add(cam);scene.add(rig);cam.position.y=1.2;
+const M=(c,e=0)=>new THREE.MeshStandardMaterial({color:c,roughness:.9,flatShading:true,emissive:e});
+const wood=M(0x8a5a2b),bark=M(0x5a3a1c),leaf=M(0x2f7d32),leaf2=M(0x3a9440),rock=M(0x666a70);
+const ground=new THREE.Mesh(new THREE.CircleGeometry(92,48),M(0x4a8f3c));ground.rotation.x=-Math.PI/2;scene.add(ground);
+const solids=[{b:new THREE.Box3(new V(-95,-6,-95),new V(95,0,95))}];
+const rnd=(()=>{let a=777;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};})();
+const cyl=new THREE.CylinderGeometry(.5,.5,1,7),cone=new THREE.ConeGeometry(.5,1,7),ico=new THREE.IcosahedronGeometry(.5,0),box=new THREE.BoxGeometry(1,1,1),sph=new THREE.SphereGeometry(.5,10,8);
+const mesh=(g,m,x,y,z,sx=1,sy=1,sz=1,p)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);(p||scene).add(o);return o;};
+// ---------- collision (round things are round, boxes are boxes) ----------
+function push(p,r){let hit=false;for(const c of solids){const b=c.b;
+  if(p.x<b.min.x-r||p.x>b.max.x+r||p.y<b.min.y-r||p.y>b.max.y+r||p.z<b.min.z-r||p.z>b.max.z+r)continue;
+  if(c.round){const t=Math.min(1,Math.max(0,(p.y-b.min.y)/(b.max.y-b.min.y))),R=c.rb+(c.rt-c.rb)*t+r,dx=p.x-c.x,dz=p.z-c.z,d=Math.hypot(dx,dz);
+    if(d>=R)continue;hit=true;const up=b.max.y+r-p.y;if(up<R-d)p.y+=up;else{const k=R/(d||1);p.x=c.x+(d?dx:1)*k;p.z=c.z+dz*k;}continue;}
+  hit=true;let best=1e9,ax,val;for(const k of 'xyz')for(const f of [b.min[k]-r,b.max[k]+r]){const d=Math.abs(p[k]-f);if(d<best){best=d;ax=k;val=f;}}p[ax]=val;}return hit;}
+const addSolid=(c)=>{solids.push(c);return c;},dropSolid=c=>{const i=solids.indexOf(c);if(i>=0)solids.splice(i,1);};
+// ---------- trees and ores ----------
+const trees=[],ores=[],OT={copper:{c:0xd2792f,v:4,n:'Copper'},iron:{c:0xaec4d8,v:10,n:'Iron'},gold:{c:0xffd21f,v:35,n:'Gold'}};
+function makeTree(x,z){const h=4.5+rnd()*4,g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
+  mesh(cyl,bark,0,h*.3,0,.8,h*.6,.8,g);mesh(cone,rnd()<.5?leaf:leaf2,0,h*.62,0,3,h*.55,3,g);mesh(cone,leaf,0,h*.92,0,2,h*.4,2,g);
+  const c=addSolid({b:new THREE.Box3(new V(x-.4,0,z-.4),new V(x+.4,h*.6,z+.4)),round:true,x,z,rb:.4,rt:.4});trees.push({g,c,hp:4,x,z,h,st:0,t:0,dir:rnd()*6.28});}
+function makeOre(x,z){const kind=rnd()<.1?'gold':rnd()<.4?'iron':'copper',g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
+  mesh(ico,rock,0,.5,0,1.5,1.2,1.5,g);for(let i=0;i<4;i++){const a=i*1.6+rnd();mesh(ico,M(OT[kind].c,OT[kind].c&0x2a2a2a),Math.cos(a)*.5,.7+rnd()*.3,Math.sin(a)*.5,.4,.5,.4,g);}
+  const c=addSolid({b:new THREE.Box3(new V(x-.8,0,z-.8),new V(x+.8,1.2,z+.8)),round:true,x,z,rb:.8,rt:.5});ores.push({g,c,hp:5,x,z,kind,st:0,t:0});}
+for(let i=0;i<130;i++){let x,z;do{x=(rnd()-.5)*170;z=(rnd()-.5)*170;}while(Math.hypot(x,z)>86||Math.hypot(x,z+6)<12);makeTree(x,z);}
+for(let i=0;i<55;i++){let x,z;do{x=(rnd()-.5)*170;z=(rnd()-.5)*170;}while(Math.hypot(x,z)>86||Math.hypot(x,z+6)<14);makeOre(x,z);}
+// ---------- shop ----------
+const shop=new THREE.Group();shop.position.set(0,0,-7);scene.add(shop);
+mesh(box,wood,0,.5,0,6,1,1.2,shop);addSolid({b:new THREE.Box3(new V(-3,0,-7.6),new V(3,1,-6.4))});
+for(const x of[-3,3]){mesh(cyl,bark,x,1.6,-.4,.3,3.2,.3,shop);}mesh(box,M(0xa33a2a),0,3.3,-.4,7,.2,2.4,shop);
+function label(t,x,y,z,w=1.6,col='#fff'){const c=document.createElement('canvas');c.width=256;c.height=64;const q=c.getContext('2d');q.fillStyle='#000b';q.fillRect(0,0,256,64);q.fillStyle=col;q.font='bold 30px sans-serif';q.textAlign='center';q.fillText(t,128,44);
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),fog:false}));s.position.set(x,y,z);s.scale.set(w,w/4,1);shop.add(s);return s;}
+label('TIMBER SHOP',0,2.9,-.4,3);
+const orbs=[['sell','SELL ORES',-2,0x33dd55],['axe','AXE UPGRADE',0,0xffaa22],['pick','PICK UPGRADE',2,0x44aaff]].map(([k,t,x,c])=>{
+  const o=mesh(sph,M(c,c),x,1.45,.1,.35,.35,.35,shop);const l=label(t,x,1.95,.1,1.4);return {k,o,l,cool:0};});
+// ---------- player, hands, tools ----------
+let gorG=null,handG=null;try{const gl=new GLTFLoader();[gorG,handG]=await Promise.all([gl.loadAsync('gorilla.glb'),gl.loadAsync('gorilla_hand.glb')]);}catch(e){}
+const vel=new V(),hands=[0,1].map(i=>{const c=renderer.xr.getController(i);rig.add(c);
+  const s={c,anchor:null,hand:'',prev:null,cd:0,src:null,btn:{}};if(handG)c.add(handG.scene.clone());else mesh(sph,M(0x4a2a14),0,0,0,.12,.1,.14,c);
+  c.addEventListener('connected',e=>{s.hand=e.data.handedness;s.src=e.data;if(s.hand==='right')axe(c);else pick(c);});
+  c.addEventListener('selectstart',()=>{if(s.hand==='right')place();});return s;});
+function axe(c){const g=new THREE.Group();mesh(cyl,wood,0,0,-.2,.03,.5,.03,g).rotation.x=Math.PI/2;mesh(box,M(0xbfc5cc),0,.03,-.42,.03,.14,.1,g);mesh(box,M(0x888d92),0,.0,-.4,.03,.05,.06,g);c.add(g);g.position.y=-.02;}
+function pick(c){const g=new THREE.Group();mesh(cyl,wood,0,0,-.2,.03,.5,.03,g).rotation.x=Math.PI/2;mesh(box,M(0x8fa0b0),0,.0,-.43,.03,.04,.26,g);mesh(cone,M(0xbfc5cc),0,0,-.58,.05,.07,.05,g).rotation.x=-Math.PI/2;c.add(g);g.position.y=-.02;}
+const fade=new THREE.Mesh(new THREE.SphereGeometry(.3),new THREE.MeshBasicMaterial({color:0x600000,side:THREE.BackSide,transparent:true,opacity:0,depthTest:false,fog:false}));fade.renderOrder=9;cam.add(fade);
+// ---------- HUD ----------
+const hc=document.createElement('canvas');hc.width=640;hc.height=150;const ht=new THREE.CanvasTexture(hc);
+const hud=new THREE.Sprite(new THREE.SpriteMaterial({map:ht,depthTest:false,fog:false}));hud.scale.set(.64,.15,1);hud.position.set(0,.3,-1);hud.renderOrder=8;cam.add(hud);
+let toast='',toastT=0,hudT=0;const say=t=>{toast=t;toastT=2.5;};
+function drawHud(){const x=hc.getContext('2d');x.clearRect(0,0,640,150);x.fillStyle='#000a';x.fillRect(0,0,640,150);x.font='bold 27px sans-serif';
+  x.fillStyle=hp<4?'#ff6666':'#fff';x.fillText(`HP ${Math.ceil(hp)}`,14,32);x.fillStyle=G.hunger<25?'#ffaa44':'#fff';x.fillText(`Food ${Math.ceil(G.hunger)}`,120,32);
+  x.fillStyle='#fff';x.fillText(`Day ${G.day} ${night?'NIGHT':'day'}   $${G.coins}`,260,32);x.font='23px sans-serif';
+  x.fillText(`Wood ${G.wood}  Cu ${G.copper}  Fe ${G.iron}  Au ${G.gold}  Axe ${G.axe} Pick ${G.pick}`,14,66);
+  x.fillText(`Raw meat ${G.meat}   Cooked ${G.cooked}`,14,96);
+  x.fillStyle=toastT>0?'#ffee66':'#9fd';x.fillText(toastT>0?toast:(build?`BUILD: ${PT[bi]} (${COST[PT[bi]]} wood) trigger=place stick=rotate`:'A build  Y undo  X lamp  hand to face = eat'),14,130);ht.needsUpdate=true;}
+// ---------- time ----------
+const DAY=200;let hp=10,night=false,dead=0,hurtCd=0;
+function sunUpdate(){const ph=(G.clock%DAY)/DAY,a=ph*Math.PI*2,d=Math.max(0,Math.sin(a)),dn=THREE.MathUtils.smoothstep(d,0,.35);
+  night=d<.12;sun.position.set(Math.cos(a)*60,Math.sin(a)*60+5,20);sun.intensity=1.3*dn;hemi.intensity=.15+.7*dn;
+  sky.setRGB(.53*dn+.01,.8*dn+.02,.92*dn+.05);fog.color.copy(sky);}
+// ---------- building ----------
+const PT=['floor','wall','roof','fire'],COST={floor:3,wall:4,roof:4,fire:6},pieces=[];let build=false,bi=1,brot=0,lights=0;
+function snap(t,p,r){if(t==='wall')return r?[Math.round((p.x-1)/2)*2+1,Math.round(p.z/2)*2]:[Math.round(p.x/2)*2,Math.round((p.z-1)/2)*2+1];if(t==='fire')return[p.x,p.z];return[Math.round(p.x/2)*2,Math.round(p.z/2)*2];}
+function make(t,x,z,r,real){const g=new THREE.Group();g.position.set(x,0,z);let c=null;
+  if(t==='floor')mesh(box,M(0x7a5230),0,.1,0,2,.2,2,g);
+  if(t==='wall'){mesh(box,wood,0,1.2,0,2,2.4,.2,g);g.rotation.y=r?Math.PI/2:0;}
+  if(t==='roof')mesh(box,M(0x8a3b2e),0,2.5,0,2.2,.2,2.2,g);
+  if(t==='fire'){mesh(cyl,rock,0,.1,0,.9,.2,.9,g);mesh(cone,M(0xff7a1a,0xff4400),0,.5,0,.4,.7,.4,g);if(real&&lights<4){const l=new THREE.PointLight(0xff9944,14,13);l.position.y=1;g.add(l);lights++;}}
+  scene.add(g);if(real&&t!=='fire'){const sx=t==='wall'?(r?.2:2):t==='roof'?2.2:2,sz=t==='wall'?(r?2:.2):t==='roof'?2.2:2,y0=t==='floor'?0:t==='wall'?0:2.4,y1=t==='floor'?.2:t==='wall'?2.4:2.6;
+    c=addSolid({b:new THREE.Box3(new V(x-sx/2,y0,z-sz/2),new V(x+sx/2,y1,z+sz/2))});}return {g,c,t,x,z,r};}
+const ghost=new THREE.Mesh(box,new THREE.MeshBasicMaterial({color:0x44ff88,transparent:true,opacity:.4,depthWrite:false}));ghost.visible=false;scene.add(ghost);
+let gpos=null;
+function aim(){gpos=null;ghost.visible=false;if(!build)return;const rh=hands.find(h=>h.hand==='right');if(!rh)return;
+  const o=rh.c.getWorldPosition(new V()),d=new V(0,0,-1).applyQuaternion(rh.c.getWorldQuaternion(new THREE.Quaternion()));if(d.y>-.05)return;const t=-o.y/d.y;if(t>10)return;
+  const p=o.clone().addScaledVector(d,t),[x,z]=snap(PT[bi],p,brot);gpos={x,z,t:PT[bi]};const w=PT[bi];
+  ghost.scale.set(w==='wall'?(brot?.2:2):w==='roof'?2.2:w==='fire'?.9:2,w==='wall'?2.4:w==='fire'?.9:.2,w==='wall'?(brot?2:.2):w==='roof'?2.2:w==='fire'?.9:2);
+  ghost.position.set(x,w==='wall'?1.2:w==='roof'?2.5:w==='fire'?.45:.1,z);ghost.material.color.set(G.wood>=COST[w]?0x44ff88:0xff4444);ghost.visible=true;}
+function place(){if(!build||!gpos)return;const t=gpos.t;if(G.wood<COST[t]){say('Need '+COST[t]+' wood');return;}
+  if(pieces.some(p=>p.t===t&&Math.abs(p.x-gpos.x)<.1&&Math.abs(p.z-gpos.z)<.1&&p.r===brot)){say('Already built');return;}
+  G.wood-=COST[t];pieces.push(make(t,gpos.x,gpos.z,brot,true));save();}
+G.pieces.forEach(p=>pieces.push(make(p.t,p.x,p.z,p.r,true)));
+// ---------- movement (gorilla tag) ----------
+function move(dt){const head=cam.getWorldPosition(new V()),corr=new V();let n=0;
+  for(const h of hands){const raw=h.c.getWorldPosition(new V()),out=raw.clone(),hit=push(out,.09);
+    if(h.anchor&&raw.distanceTo(h.anchor)<.6&&(hit||raw.distanceTo(h.anchor)<.03)){corr.add(h.anchor.clone().sub(raw));n++;}
+    else if(hit){h.anchor=out;corr.add(out.clone().sub(raw));n++;}else h.anchor=null;}
+  if(n){corr.divideScalar(n);rig.position.add(corr);vel.copy(corr).divideScalar(dt).clampLength(0,6);}else{vel.y-=9.8*dt;rig.position.addScaledVector(vel,dt);}
+  for(const drop of[0,.55]){const p=head.clone().add(n?corr:vel.clone().multiplyScalar(dt));p.y-=drop;const q=p.clone();
+    if(push(q,.18)){const d=q.sub(p);rig.position.add(d);if(d.y>0&&!n){vel.y=0;vel.x*=.85;vel.z*=.85;}}}}
+// ---------- chopping and mining ----------
+const parts=[],pgeo=new THREE.BoxGeometry(.07,.07,.07);
+function burst(p,col,n=7){if(parts.length>70)return;for(let i=0;i<n;i++){const m=new THREE.Mesh(pgeo,new THREE.MeshBasicMaterial({color:col}));m.position.copy(p);scene.add(m);parts.push({m,v:new V((Math.random()-.5)*4,Math.random()*3.5,(Math.random()-.5)*4),t:0});}}
+function buzz(h){try{h.src.gamepad.hapticActuators[0].pulse(.7,60);}catch(e){}}
+function swing(h,dt){const p=h.c.getWorldPosition(new V()),sp=h.prev?p.distanceTo(h.prev)/dt:0;h.prev=(h.prev||new V()).copy(p);h.cd-=dt;if(sp<2.3||h.cd>0)return;
+  const right=h.hand==='right',dmg=right?G.axe:G.pick;
+  for(const m of mobs)if(m.hp>0&&m.g.position.distanceTo(new V(p.x,m.g.position.y,p.z))<.8&&Math.abs(p.y-m.g.position.y)<.9){m.hp-=dmg+1;h.cd=.35;burst(p,0xaa33ff);buzz(h);if(m.hp<=0){G.coins+=3;say('+3 coins');}return;}
+  for(const a of animals){const q=a.g.position,T=AT[a.kind];if(Math.hypot(p.x-q.x,p.z-q.z)<.95&&p.y<T.h+.3){a.hp-=dmg+1;h.cd=.35;burst(p,0xcc2222);buzz(h);if(a.kind==='boar')a.angry=true;
+    if(a.hp<=0){scene.remove(a.g);animals.splice(animals.indexOf(a),1);G.meat+=T.meat;say('+'+T.meat+' raw meat');deadA.push({kind:a.kind,t:90});}return;}}
+  if(right){for(const t of trees)if(t.st===0&&Math.hypot(p.x-t.x,p.z-t.z)<.8&&p.y>.2&&p.y<4.5){t.hp-=dmg;h.cd=.4;burst(p,0xb58a52);buzz(h);t.g.rotation.z=.06;t.shake=.3;
+    if(t.hp<=0){t.st=1;t.t=0;dropSolid(t.c);const w=3+G.axe;G.wood+=w;say('+'+w+' wood');}return;}}
+  else{for(const o of ores)if(o.st===0&&Math.hypot(p.x-o.x,p.z-o.z)<1.1&&p.y>.1&&p.y<1.6){o.hp-=dmg;h.cd=.4;burst(p,OT[o.kind].c);buzz(h);o.shake=.3;
+    if(o.hp<=0){o.st=1;o.t=0;dropSolid(o.c);o.g.visible=false;const n=1+(rnd()<.4?1:0);G[o.kind]+=n;say('+'+n+' '+OT[o.kind].n);}return;}}}
+function world(dt){for(const t of trees){if(t.shake>0){t.shake-=dt;t.g.rotation.z=Math.sin(t.shake*60)*.04;if(t.shake<=0)t.g.rotation.z=0;}
+    if(t.st===1){t.t+=dt;t.g.rotation.x=Math.min(1.5,t.t*2.2)*Math.cos(t.dir);t.g.rotation.z=Math.min(1.5,t.t*2.2)*Math.sin(t.dir);if(t.t>1.3){t.g.visible=false;t.st=2;t.t=0;}}
+    else if(t.st===2){t.t+=dt;if(t.t>80){t.st=0;t.hp=4;t.g.visible=true;t.g.rotation.set(0,0,0);solids.push(t.c);}}}
+  for(const o of ores){if(o.shake>0){o.shake-=dt;o.g.position.y=Math.sin(o.shake*70)*.03;if(o.shake<=0)o.g.position.y=0;}
+    if(o.st===1){o.t+=dt;if(o.t>100){o.st=0;o.hp=5;o.g.visible=true;solids.push(o.c);}}}
+  for(let i=parts.length-1;i>=0;i--){const q=parts[i];q.t+=dt;q.v.y-=9*dt;q.m.position.addScaledVector(q.v,dt);if(q.t>.7){scene.remove(q.m);parts.splice(i,1);}}}
+// ---------- shop ----------
+function shopTick(dt){for(const s of orbs){s.cool-=dt;s.o.rotation.y+=dt*2;if(s.cool>0)continue;const wp=s.o.getWorldPosition(new V());
+  if(!hands.some(h=>h.c.getWorldPosition(new V()).distanceTo(wp)<.35))continue;s.cool=1;
+  if(s.k==='sell'){let t=0;for(const k in OT){t+=G[k]*OT[k].v;G[k]=0;}if(t){G.coins+=t;say('Sold ores: +$'+t);}else say('No ores to sell');}
+  else{const lv=G[s.k],cost=30*lv*lv;if(lv>=6)say('Max level');else if(G.coins<cost)say('Need $'+cost);else{G.coins-=cost;G[s.k]++;say((s.k==='axe'?'Axe':'Pickaxe')+' level '+G[s.k]);}}save();}}
+// ---------- night monsters ----------
+const mobs=[],eyeM=new THREE.MeshBasicMaterial({color:0xff2200});let spawnIn=3;
+function spawnMob(){const a=Math.random()*6.28,hd=cam.getWorldPosition(new V()),r=22+Math.random()*12,x=hd.x+Math.cos(a)*r,z=hd.z+Math.sin(a)*r;if(Math.hypot(x,z)>88)return;
+  const g=new THREE.Group();g.position.set(x,.5,z);scene.add(g);mesh(sph,M(0x3a1a55,0x180a28),0,0,0,1,.85,1,g);for(const s of[-1,1])mesh(sph,eyeM,s*.17,.1,.42,.14,.14,.14,g);
+  for(let i=0;i<6;i++){const a=i*1.05;mesh(cone,M(0x1a0a2a),Math.cos(a)*.4,.3,Math.sin(a)*.4,.12,.3,.12,g).rotation.z=-Math.cos(a)*.6;}
+  mobs.push({g,hp:2+Math.floor(G.day/2),side:1,hit:0});}
+function walk(m,dx,dz,step,rad=.4,py=.6){const o=m.g.position,base=Math.atan2(dx,dz);
+  for(const turn of[0,.6,-.6,1.2,-1.2,1.9,-1.9]){const a=base+turn*m.side,x=o.x+Math.sin(a)*step,z=o.z+Math.cos(a)*step;
+    if(push(new V(o.x+Math.sin(a)*(rad+.1),py,o.z+Math.cos(a)*(rad+.1)),rad)||push(new V(x,py,z),rad))continue;o.x=x;o.z=z;m.g.rotation.y=a;return;}m.side=-m.side;}
+function mobTick(dt){const head=cam.getWorldPosition(new V());hurtCd-=dt;
+  if(night&&mobs.length<Math.min(3+G.day,9)){spawnIn-=dt;if(spawnIn<=0){spawnMob();spawnIn=3;}}
+  for(let i=mobs.length-1;i>=0;i--){const m=mobs[i],o=m.g.position;
+    if(!night&&Math.random()<dt*.5)m.dying=true;if(m.hp<=0)m.dying=true;
+    if(m.dying){m.g.scale.multiplyScalar(1-dt*4);if(m.g.scale.x<.15){scene.remove(m.g);mobs.splice(i,1);}continue;}
+    o.y=.5+Math.sin(performance.now()/300+i)*.08;const dx=head.x-o.x,dz=head.z-o.z,d=Math.hypot(dx,dz)||1;
+    const fire=pieces.find(p=>p.t==='fire'&&Math.hypot(p.x-o.x,p.z-o.z)<8);
+    if(fire)walk(m,o.x-fire.x,o.z-fire.z,2.6*dt);else if(d>.9)walk(m,dx,dz,2.1*dt);
+    if(d<1.1&&head.y<2.4&&hurtCd<=0&&!dead){hp-=1.5;hurtCd=.9;fade.material.opacity=.5;}}}
+function die(){dead=.01;}
+function respawn(){rig.position.set(0,0,4);vel.set(0,0,0);hp=10;dead=0;G.wood=Math.floor(G.wood/2);G.hunger=60;for(const k in OT)G[k]=Math.floor(G[k]/2);mobs.forEach(m=>scene.remove(m.g));mobs.length=0;say('You died: lost half your items');}
+// ---------- animals to hunt ----------
+const AT={rabbit:{hp:1,meat:1,spd:5.2,wan:1.3,fear:11,h:.7},deer:{hp:3,meat:3,spd:6.2,wan:1.1,fear:15,h:1.9},boar:{hp:4,meat:4,spd:4.4,wan:1,fear:0,h:1.1}};
+const animals=[],deadA=[],white=M(0xf2f2f2);
+function makeAnimal(kind,x,z){const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);const mt=M(kind==='rabbit'?0x9b8468:kind==='deer'?0xb07a43:0x4a3a30);
+  if(kind==='rabbit'){mesh(sph,mt,0,.28,0,.34,.28,.5,g);mesh(sph,mt,0,.4,.3,.2,.2,.24,g);for(const s_ of[-1,1])mesh(cyl,mt,s_*.06,.62,.28,.06,.26,.05,g);mesh(sph,white,0,.3,-.28,.12,.12,.12,g);}
+  if(kind==='deer'){mesh(sph,mt,0,1.05,0,.6,.55,1.2,g);for(const[a,b]of[[-.2,.4],[.2,.4],[-.2,-.4],[.2,-.4]])mesh(cyl,mt,a,.45,b,.1,.9,.1,g);
+    mesh(cyl,mt,0,1.45,.62,.2,.7,.2,g).rotation.x=.7;mesh(sph,mt,0,1.8,.9,.28,.28,.45,g);for(const s_ of[-1,1])mesh(cone,M(0xd9c9a0),s_*.12,2.1,.82,.05,.4,.05,g);mesh(sph,white,0,1.1,-.62,.15,.15,.15,g);}
+  if(kind==='boar'){mesh(sph,mt,0,.65,0,.85,.7,1.3,g);mesh(sph,mt,0,.62,.85,.55,.5,.6,g);for(const[a,b]of[[-.25,.4],[.25,.4],[-.25,-.4],[.25,-.4]])mesh(cyl,mt,a,.22,b,.14,.45,.14,g);
+    for(const s_ of[-1,1])mesh(cone,white,s_*.18,.45,1.1,.05,.22,.05,g).rotation.x=1.2;}
+  animals.push({g,kind,hp:AT[kind].hp,tx:x,tz:z,wt:0,side:1,angry:false,cd:0,t:Math.random()*9});}
+function freeSpot(){for(let i=0;i<40;i++){const x=(Math.random()-.5)*170,z=(Math.random()-.5)*170;if(Math.hypot(x,z)<84&&Math.hypot(x,z+6)>16&&!push(new V(x,.6,z),.9))return[x,z];}return null;}
+for(let i=0;i<34;i++){const sp=freeSpot();if(sp)makeAnimal(i<14?'rabbit':i<26?'deer':'boar',sp[0],sp[1]);}
+function animalTick(dt){const head=cam.getWorldPosition(new V());
+  for(let i=deadA.length-1;i>=0;i--){deadA[i].t-=dt;if(deadA[i].t<=0){const sp=freeSpot();if(sp&&Math.hypot(sp[0]-head.x,sp[1]-head.z)>30){makeAnimal(deadA[i].kind,sp[0],sp[1]);deadA.splice(i,1);}else deadA[i].t=5;}}
+  for(const a of animals){const q=a.g.position,T=AT[a.kind],dx=head.x-q.x,dz=head.z-q.z,d=Math.hypot(dx,dz)||1,big=a.kind==='deer'||a.kind==='boar';a.cd-=dt;
+    if(a.kind==='boar'&&a.angry){if(d>1.2)walk(a,dx,dz,4.8*dt,.5,.7);else if(a.cd<=0&&!dead&&head.y<2.2){hp-=2;a.cd=1.3;fade.material.opacity=.5;}if(d>40)a.angry=false;}
+    else if(T.fear&&d<T.fear)walk(a,-dx,-dz,T.spd*dt,big?.5:.3,big?.9:.4);
+    else{a.wt-=dt;if(a.wt<=0){a.tx=q.x+(Math.random()-.5)*12;a.tz=q.z+(Math.random()-.5)*12;a.wt=3+Math.random()*4;}const ex=a.tx-q.x,ez=a.tz-q.z;if(Math.hypot(ex,ez)>.6)walk(a,ex,ez,T.wan*dt,big?.5:.3,big?.9:.4);}
+    if(Math.hypot(q.x,q.z)>86){q.x*=.99;q.z*=.99;}
+    q.y=a.kind==='rabbit'?Math.abs(Math.sin(a.t+performance.now()/(d<11?90:280)))*.12:0;}}
+// ---------- hunger, eating, cooking ----------
+let eatCd=0,cookCd=0;
+function survivalTick(dt){G.hunger=Math.max(0,G.hunger-dt*.3);if(G.hunger<=0)hp-=dt*.35;eatCd-=dt;cookCd-=dt;const head=cam.getWorldPosition(new V()),hp3=hands.map(h=>h.c.getWorldPosition(new V()));
+  if(eatCd<=0&&G.hunger<90&&(G.cooked>0||G.meat>0)&&hp3.some(p=>p.distanceTo(head)<.28)){eatCd=1.2;
+    if(G.cooked>0){G.cooked--;G.hunger=Math.min(100,G.hunger+40);say('Ate cooked meat +40 food');}
+    else{G.meat--;G.hunger=Math.min(100,G.hunger+15);if(Math.random()<.3){hp-=2;say('Raw meat made you sick -2 HP');}else say('Ate raw meat +15 food');}save();}
+  if(cookCd<=0&&G.meat>0&&pieces.some(p=>p.t==='fire'&&hp3.some(q=>q.distanceTo(new V(p.x,.5,p.z))<.7))){cookCd=1;G.cooked+=G.meat;say('Cooked '+G.meat+' meat');G.meat=0;save();}}
+// ---------- miner gorilla body, headlamp, statue ----------
+let lampMode=0,bodyYaw=0,body=null;const lamp=new THREE.SpotLight(0xfff0c0,70,45,.55,.5,1.2);lamp.position.set(0,.1,0);lamp.target.position.set(0,.05,-6);cam.add(lamp,lamp.target);lamp.visible=false;
+if(gorG){body=gorG.scene.clone();body.traverse(o=>{if(o.name.startsWith('head_')||o.name.startsWith('glow_'))o.visible=false;});scene.add(body);
+  const st=gorG.scene.clone();st.position.set(6,1.65,-4);st.rotation.y=Math.PI;scene.add(st);mesh(box,rock,6,.4,-4,1.2,.8,1.2);addSolid({b:new THREE.Box3(new V(5.4,0,-4.6),new V(6.6,.8,-3.4))});label('THE MINER',6,2.8,3,1.6);}
+function bodyTick(){const p=cam.getWorldPosition(new V()),f=new V(0,0,-1).applyQuaternion(cam.getWorldQuaternion(new THREE.Quaternion()));f.y=0;if(f.length()>.25){f.normalize();bodyYaw=Math.atan2(-f.x,-f.z);}
+  if(body){body.position.set(p.x+Math.sin(bodyYaw)*.07,p.y,p.z+Math.cos(bodyYaw)*.07);body.rotation.y=bodyYaw;}lamp.visible=lampMode===1||(lampMode===0&&night);}
+// ---------- buttons ----------
+function poll(){const ses=renderer.xr.getSession&&renderer.xr.getSession();if(!ses)return;
+  for(const src of ses.inputSources){const gp=src.gamepad;if(!gp)continue;const h=hands.find(x=>x.src===src)||{btn:{}},b=h.btn||(h.btn={});
+    gp.buttons.forEach((q,i)=>{if(q.pressed&&!b[i]){
+      if(src.handedness==='right'){if(i===4){build=!build;say(build?'Build mode on':'Build mode off');}if(i===5&&build)bi=(bi+1)%PT.length;if(i===3)brot=1-brot;}
+      else if(i===4){lampMode=(lampMode+1)%3;say(['Headlamp: auto','Headlamp: on','Headlamp: off'][lampMode]);}
+      else if(i===5){const p=pieces.pop();if(p){scene.remove(p.g);if(p.c)dropSolid(p.c);G.wood+=Math.floor(COST[p.t]/2);save();say('Removed '+p.t);}}}b[i]=q.pressed;});}}
+// ---------- main loop ----------
+const clock=new THREE.Clock();let saveT=0,tick=0;
+renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.05);
+  if(renderer.xr.isPresenting){tick+=dt;poll();
+    if(dead){dead+=dt;fade.material.opacity=Math.min(1,dead);if(dead>2)respawn();}
+    else{G.clock+=dt;if(G.clock>=DAY*G.day){G.day++;say('Day '+G.day+' begins');}move(dt);hands.forEach(h=>swing(h,dt));shopTick(dt);mobTick(dt);animalTick(dt);survivalTick(dt);aim();
+      if(hp<=0)die();if(rig.position.y<-8)die();if(hp<10&&G.hunger>0&&(!night||pieces.some(p=>p.t==='fire'&&Math.hypot(p.x-rig.position.x,p.z-rig.position.z)<7)))hp=Math.min(10,hp+dt*.5);
+      if(fade.material.opacity>0&&!dead)fade.material.opacity=Math.max(0,fade.material.opacity-dt*2);}
+    world(dt);bodyTick();sunUpdate();toastT-=dt;hudT-=dt;if(hudT<=0){drawHud();hudT=.25;}saveT+=dt;if(saveT>10){save();saveT=0;}}
+  else{sunUpdate();}
+  renderer.render(scene,cam);});
+addEventListener('pagehide',save);document.addEventListener('visibilitychange',save);
+rig.position.set(0,0,4);sunUpdate();drawHud();document.body.append(VRButton.createButton(renderer));
+msg.textContent='Tap Enter VR. Push off the ground with your hands to run and jump. Right hand = axe (trees), left hand = pickaxe (rocks). Swing fast! Hunt animals for meat, cook it at a campfire, and touch your face to eat.';
+</script>
